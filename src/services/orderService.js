@@ -105,7 +105,9 @@ function createOrderFromCart({
   if (findInvalidQuantityItems(cartItems).length > 0) {
     throw new RangeError('cart item quantity must be a positive integer');
   }
-  if (!Number.isInteger(subtotal) || !Number.isInteger(discount) || !Number.isInteger(shipping.totalAmount)) {
+  // isSafeInteger：超過 2^53 的值即使 Number.isInteger 為 true，加減法也會失去精度（1e21 - 100 === 1e21）
+  const amounts = [subtotal, discount, shipping.shippingFee, shipping.totalAmount];
+  if (!amounts.every(Number.isSafeInteger)) {
     throw new RangeError('order amounts must be integers');
   }
   if (discount < 0 || discount > subtotal) {
@@ -115,6 +117,11 @@ function createOrderFromCart({
   // 但沒有優惠碼就不可能有折扣
   if (couponCode === null && discount !== 0) {
     throw new RangeError('discount requires a couponCode');
+  }
+  // 總額必須等於 小計 - 折扣 + 運費；呼叫端若拿折扣前小計去算運費，這裡會擋下，
+  // 否則會存下「有折扣但仍照原價收款」的訂單（綠界也會照 total_amount 收款）
+  if (shipping.totalAmount !== subtotal - discount + shipping.shippingFee) {
+    throw new RangeError('shipping.totalAmount must equal subtotal - discount + shippingFee');
   }
 
   for (let attempt = 1; ; attempt += 1) {

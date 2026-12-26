@@ -101,7 +101,8 @@
     │   └── integrationGlobalSetup.mjs # 原 database.sqlite 雜湊守衛
     ├── integration/
     │   ├── helpers.js               # fixture、DB reset 與查詢輔助
-    │   └── order-checkout.integration.test.js # 結帳、DB、回滾、ECPay 整合測試
+    │   ├── order-checkout.integration.test.js # 結帳、DB、回滾、ECPay、優惠碼整合測試
+    │   └── database-migration.integration.test.js # 既有資料庫補欄位的 migration 測試
     ├── e2e/
     │   ├── global-setup.js          # 僅探測既有服務，不啟動伺服器
     │   └── ecpay-atm-payment.spec.js # UI 建單與綠界土地銀行付款 E2E
@@ -428,7 +429,7 @@ server.js
 
 ## Coupon 模組
 
-`src/utils/coupon.js` 同樣不依賴 Express 或資料庫，規則集中在 `COUPON_RULES` 表（`FLOWER100`、`SPRING10`、`SUMMER50`）。`applyCoupon({ subtotal, couponCode })` 回傳折扣金額與折扣後小計，優惠碼無法使用時拋出 `CouponError`（`COUPON_INVALID`／`COUPON_EXPIRED`／`COUPON_MIN_SUBTOTAL`）。優惠只折抵商品小計；建單時先套用優惠碼，再以**折扣後**小計交給 Shipping 模組判斷免運。
+`src/utils/coupon.js` 同樣不依賴 Express 或資料庫，規則集中在 `COUPON_RULES` 表（`FLOWER100`、`SPRING10`、`SUMMER50`）。`applyCoupon({ subtotal, couponCode })` 回傳折扣金額與折扣後小計，優惠碼無法使用時拋出 `CouponError`（`COUPON_INVALID`／`COUPON_EXPIRED`／`COUPON_MIN_SUBTOTAL`）。優惠只折抵商品小計；建單時先套用優惠碼，再以**折扣後**小計交給 Shipping 模組判斷免運。`createOrderFromCart` 在寫入前會再次檢查金額一致（皆為安全整數、`0 <= discount <= subtotal`、沒有優惠碼就不能有折扣、`totalAmount = subtotal - discount + shippingFee`），避免日後新增呼叫端時存下與折扣不符的總額。
 
 ## 綠界金流付款流程
 

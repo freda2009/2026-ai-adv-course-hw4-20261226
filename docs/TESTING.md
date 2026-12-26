@@ -16,7 +16,7 @@
 # 單元與 API 測試（10 個檔案、180 項測試）
 npm run test:unit
 
-# 結帳、訂單、DB、庫存、回滾與綠界整合測試（22 項測試）
+# 結帳、訂單、DB、庫存、回滾、migration 與綠界整合測試（2 個檔案、36 項測試）
 npm run test:integration
 
 # 已另行啟動 http://localhost:3001 後，執行真實付款 E2E
@@ -136,6 +136,8 @@ Integration Test 中有兩層防護：
 | 檔案 | 範圍 |
 |------|------|
 | `tests/shipping.test.js` | Shipping 純函式、門檻與附加費 |
+| `tests/coupon.test.js` | Coupon 純函式：三組優惠碼的門檻、四捨五入、上限、大小寫與空白、無效輸入（含 Unicode 與原型鏈字串） |
+| `tests/orderCoupon.test.js` | 建單套用優惠碼的 API：金額、免運以折扣後小計判斷、被拒絕時不動訂單／庫存／購物車、訂單詳情與列表欄位 |
 | `tests/auth.test.js` | 註冊、登入、重複 Email、個人資料、非字串欄位、JSON 格式錯誤 |
 | `tests/products.test.js` | 商品列表、分頁、詳情與 404 |
 | `tests/cart.test.js` | 訪客/會員購物車 CRUD、數量驗證、登入/註冊時合併訪客購物車（含庫存上限） |
@@ -147,7 +149,10 @@ Integration Test 中有兩層防護：
 
 ## Integration Test
 
-主測試檔：`tests/integration/order-checkout.integration.test.js`
+測試檔：
+
+- `tests/integration/order-checkout.integration.test.js`：結帳、付款、優惠碼
+- `tests/integration/database-migration.integration.test.js`：既有資料庫的 migration
 
 | 情境 | 主要斷言 |
 |------|----------|
@@ -162,6 +167,9 @@ Integration Test 中有兩層防護：
 | ECPay AIO 表單 | staging action、MerchantTradeNo、TotalAmount、ItemName、URL 與 CheckMacValue |
 | QueryTradeInfo | mock 已付（附有效 CheckMacValue）、未付、HTTP 錯誤；驗證 API 與 DB 狀態 |
 | QueryTradeInfo 驗證 | 簽章遭竄改、金額不符的「已付」回應皆回 500，訂單維持 pending |
+| 優惠碼 | 折扣快照寫入、被拒絕時不動資料、transaction 回滾、綠界表單與付款核對皆用折扣後金額 |
+| 建單金額防線 | 直接呼叫 `createOrderFromCart` 時，總額與「小計 − 折扣 + 運費」不符、折扣為負或超過小計、金額非安全整數、有折扣卻沒有優惠碼，都拋 `RangeError` 且不寫入任何資料；有優惠碼但折扣為 0 則放行 |
+| migration | 用沒有 `discount`、`coupon_code` 等欄位的舊資料庫（獨立 Node 行程、臨時檔案）驗證補欄位、舊訂單折扣為 0 且總額不變、重複執行不出錯 |
 
 ### 成功建單資料
 
