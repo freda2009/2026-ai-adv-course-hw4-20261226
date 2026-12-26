@@ -245,6 +245,10 @@
                   },
                   "isExpress": {
                     "type": "boolean"
+                  },
+                  "couponCode": {
+                    "type": "string",
+                    "description": "優惠碼（選填，不分大小寫）。FLOWER100（折 100 元、小計滿 800 元）、SPRING10（9 折、最多折 300 元）"
                   }
                 }
               }
@@ -269,7 +273,17 @@
                           "type": "string"
                         },
                         "subtotal": {
-                          "type": "integer"
+                          "type": "integer",
+                          "description": "商品小計（折扣前）"
+                        },
+                        "discount": {
+                          "type": "integer",
+                          "description": "優惠碼折抵金額，未使用優惠碼為 0"
+                        },
+                        "coupon_code": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "使用的優惠碼（大寫），未使用為 null"
                         },
                         "shipping_fee": {
                           "type": "integer"
@@ -328,7 +342,7 @@
             }
           },
           "400": {
-            "description": "購物車為空或庫存不足或收件資訊缺失"
+            "description": "購物車為空、庫存不足、收件資訊缺失，或優惠碼無法使用（COUPON_INVALID、COUPON_EXPIRED、COUPON_MIN_SUBTOTAL，couponCode 非字串為 VALIDATION_ERROR）；失敗時不建立訂單、不扣庫存、不清空購物車"
           }
         }
       },
@@ -365,7 +379,17 @@
                                 "type": "string"
                               },
                               "subtotal": {
-                                "type": "integer"
+                                "type": "integer",
+                                "description": "商品小計（折扣前）"
+                              },
+                              "discount": {
+                                "type": "integer",
+                                "description": "優惠碼折抵金額，未使用優惠碼為 0"
+                              },
+                              "coupon_code": {
+                                "type": "string",
+                                "nullable": true,
+                                "description": "使用的優惠碼（大寫），未使用為 null"
                               },
                               "shipping_fee": {
                                 "type": "integer"
@@ -450,7 +474,17 @@
                           "type": "string"
                         },
                         "subtotal": {
-                          "type": "integer"
+                          "type": "integer",
+                          "description": "商品小計（折扣前）"
+                        },
+                        "discount": {
+                          "type": "integer",
+                          "description": "優惠碼折抵金額，未使用優惠碼為 0"
+                        },
+                        "coupon_code": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "使用的優惠碼（大寫），未使用為 null"
                         },
                         "shipping_fee": {
                           "type": "integer"
@@ -1633,7 +1667,17 @@
                                 "type": "string"
                               },
                               "subtotal": {
-                                "type": "integer"
+                                "type": "integer",
+                                "description": "商品小計（折扣前）"
+                              },
+                              "discount": {
+                                "type": "integer",
+                                "description": "優惠碼折抵金額，未使用優惠碼為 0"
+                              },
+                              "coupon_code": {
+                                "type": "string",
+                                "nullable": true,
+                                "description": "使用的優惠碼（大寫），未使用為 null"
                               },
                               "shipping_fee": {
                                 "type": "integer"
@@ -1738,7 +1782,17 @@
                           "type": "string"
                         },
                         "subtotal": {
-                          "type": "integer"
+                          "type": "integer",
+                          "description": "商品小計（折扣前）"
+                        },
+                        "discount": {
+                          "type": "integer",
+                          "description": "優惠碼折抵金額，未使用優惠碼為 0"
+                        },
+                        "coupon_code": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "使用的優惠碼（大寫），未使用為 null"
                         },
                         "shipping_fee": {
                           "type": "integer"

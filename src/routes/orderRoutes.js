@@ -121,10 +121,7 @@ function testEnvOnly(req, res, next) {
  *                 message:
  *                   type: string
  *       400:
- *         description: >-
- *           購物車為空、庫存不足、收件資訊缺失，或優惠碼無法使用
- *           （COUPON_INVALID 無效、COUPON_EXPIRED 已失效、COUPON_MIN_SUBTOTAL 未達門檻、VALIDATION_ERROR couponCode 非字串）。
- *           失敗時不建立訂單、不扣庫存、不清空購物車
+ *         description: 購物車為空、庫存不足、收件資訊缺失，或優惠碼無法使用（COUPON_INVALID、COUPON_EXPIRED、COUPON_MIN_SUBTOTAL，couponCode 非字串為 VALIDATION_ERROR）；失敗時不建立訂單、不扣庫存、不清空購物車
  */
 router.post('/', (req, res) => {
   const {
