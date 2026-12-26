@@ -599,4 +599,155 @@ describe('Order checkout integration flow', () => {
       expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(0);
     });
   });
+
+  describe('優惠碼', () => {
+    const HOME_DELIVERY_PAYLOAD = {
+      ...ORDER_PAYLOAD,
+      shippingMethod: 'home_delivery',
+      isRemoteArea: false,
+      isExpress: false
+    };
+
+    async function placeCouponOrder(email, couponCode) {
+      // 小計 1,600 元：FLOWER100 折 100 元後剛好 1,500 元，免基本運費
+      const product = createProduct({ price: 1600, stock: 5 });
+      const member = await registerMember(email);
+      await addProductToCart(member.token, product.id, 1);
+
+      const response = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${member.token}`)
+        .send({ ...HOME_DELIVERY_PAYLOAD, couponCode });
+
+      return { product, member, response };
+    }
+
+    it('persists the coupon snapshot and completes the whole transaction', async () => {
+      const { product, member, response } = await placeCouponOrder('coupon-persist@example.com', 'flower100');
+
+      expectEnvelope(response, 201);
+      expect(response.body.data).toMatchObject({
+        subtotal: 1600,
+        discount: 100,
+        coupon_code: 'FLOWER100',
+        shipping_fee: 0,
+        total_amount: 1500
+      });
+
+      const stored = db.prepare(
+        'SELECT subtotal, discount, coupon_code, shipping_fee, total_amount, status FROM orders WHERE id = ?'
+      ).get(response.body.data.id);
+      expect(stored).toEqual({
+        subtotal: 1600,
+        discount: 100,
+        coupon_code: 'FLOWER100',
+        shipping_fee: 0,
+        total_amount: 1500,
+        status: 'pending'
+      });
+
+      // 訂單品項仍是原價快照；折扣是整張訂單層級的欄位
+      const items = db.prepare('SELECT product_price, quantity FROM order_items WHERE order_id = ?')
+        .all(response.body.data.id);
+      expect(items).toEqual([{ product_price: 1600, quantity: 1 }]);
+
+      expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(product.id).stock).toBe(4);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(member.user.id).n).toBe(0);
+    });
+
+    it('leaves orders, stock and cart untouched when the coupon is rejected', async () => {
+      const { product, member, response } = await placeCouponOrder('coupon-rejected@example.com', 'SUMMER50');
+
+      expectEnvelope(response, 400);
+      expect(response.body.data).toBeNull();
+      expect(response.body.error).toBe('COUPON_EXPIRED');
+      expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(0);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM order_items').get().n).toBe(0);
+      expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(product.id).stock).toBe(5);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(member.user.id).n).toBe(1);
+    });
+
+    it('rolls the coupon order back completely when an order item insert fails midway', async () => {
+      const product = createProduct({ price: 900, stock: 5 });
+      const second = createProduct({ price: 900, stock: 5 });
+      const member = await registerMember('coupon-rollback@example.com');
+      await addProductToCart(member.token, product.id, 1);
+      await addProductToCart(member.token, second.id, 1);
+      db.exec(`
+        CREATE TRIGGER integration_fail_second_order_item
+        BEFORE INSERT ON order_items
+        WHEN (SELECT COUNT(*) FROM order_items WHERE order_id = NEW.order_id) >= 1
+        BEGIN
+          SELECT RAISE(ABORT, 'forced order item failure');
+        END;
+      `);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const response = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${member.token}`)
+        .send({ ...HOME_DELIVERY_PAYLOAD, couponCode: 'SPRING10' });
+
+      expect(response.status).toBe(500);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(0);
+      expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(product.id).stock).toBe(5);
+      expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(second.id).stock).toBe(5);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(member.user.id).n).toBe(2);
+    });
+
+    it('charges the discounted total in the ECPay payment form', async () => {
+      const { response } = await placeCouponOrder('coupon-form@example.com', 'FLOWER100');
+      const order = response.body.data;
+
+      const form = await request(app).get(`/ecpay/payment/${order.id}`);
+
+      expect(form.status).toBe(200);
+      const params = parseHiddenInputs(form.text);
+      expect(params.TotalAmount).toBe('1500');
+      expect(verifyCheckMacValue(params, ECPAY_CONFIG.hashKey, ECPAY_CONFIG.hashIV)).toBe(true);
+    });
+
+    it('only accepts a payment result that matches the discounted total', async () => {
+      const { member, response } = await placeCouponOrder('coupon-payment@example.com', 'FLOWER100');
+      const order = response.body.data;
+      const merchantTradeNo = order.order_no.replace(/-/g, '');
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const checkPayment = () => request(app)
+        .post(`/api/orders/${order.id}/check-payment`)
+        .set('Authorization', `Bearer ${member.token}`);
+      const stubTradeAmount = (amount) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => signedTradeInfo({
+          MerchantID: ECPAY_CONFIG.merchantId,
+          MerchantTradeNo: merchantTradeNo,
+          TradeAmt: String(amount),
+          TradeStatus: '1'
+        })
+      }));
+
+      // 綠界回報的是折扣前的 1,600 元：金額與訂單不符，訂單維持 pending
+      stubTradeAmount(1600);
+      const mismatch = await checkPayment();
+      expectEnvelope(mismatch, 500);
+      expect(mismatch.body.error).toBe('ECPAY_QUERY_ERROR');
+      expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('pending');
+
+      // 回報折扣後的 1,500 元才算付款成功
+      stubTradeAmount(1500);
+      const paid = await checkPayment();
+      expectEnvelope(paid, 200);
+      expect(paid.body.data.status).toBe('paid');
+      expect(paid.body.data).toMatchObject({ coupon_code: 'FLOWER100', discount: 100, total_amount: 1500 });
+    });
+
+    it('defines discount and coupon_code with defaults that keep orders without a coupon valid', () => {
+      const columns = db.prepare('PRAGMA table_info(orders)').all();
+      const discount = columns.find(column => column.name === 'discount');
+      const couponCode = columns.find(column => column.name === 'coupon_code');
+
+      expect(discount).toMatchObject({ type: 'INTEGER', notnull: 1, dflt_value: '0' });
+      expect(couponCode).toMatchObject({ type: 'TEXT', notnull: 0 });
+    });
+  });
 });
