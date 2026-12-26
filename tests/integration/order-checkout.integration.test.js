@@ -741,6 +741,129 @@ describe('Order checkout integration flow', () => {
       expect(paid.body.data).toMatchObject({ coupon_code: 'FLOWER100', discount: 100, total_amount: 1500 });
     });
 
+    describe('createOrderFromCart 直接呼叫時的金額防線', () => {
+      const RECIPIENT = { name: '防線測試', email: 'guard@example.com', address: '台北市測試路 1 號' };
+      const DELIVERY = { method: 'home_delivery', isRemoteArea: false, isExpress: false };
+
+      // 小計 1,600 元的商品；FLOWER100 折 100 元後剛好 1,500 元，免基本運費（運費 0、總額 1,500）
+      async function prepareCart(price = 1600) {
+        const product = createProduct({ price, stock: 5 });
+        const member = await registerMember('amount-guard@example.com');
+        await addProductToCart(member.token, product.id, 1);
+        return { product, userId: member.user.id, cartItems: getCheckoutItems(member.user.id) };
+      }
+
+      function buildArgs(cart, overrides = {}) {
+        return {
+          userId: cart.userId,
+          recipient: RECIPIENT,
+          delivery: DELIVERY,
+          cartItems: cart.cartItems,
+          subtotal: 1600,
+          discount: 100,
+          couponCode: 'FLOWER100',
+          shipping: calculateShipping({ subtotal: 1500, method: DELIVERY.method }),
+          ...overrides
+        };
+      }
+
+      function expectNothingWritten(cart) {
+        expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(0);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM order_items').get().n).toBe(0);
+        expect(db.prepare('SELECT stock FROM products WHERE id = ?').get(cart.product.id).stock).toBe(5);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(cart.userId).n).toBe(1);
+      }
+
+      it('accepts consistent amounts and stores the discounted total', async () => {
+        const cart = await prepareCart();
+
+        const orderId = createOrderFromCart(buildArgs(cart));
+
+        const stored = db.prepare(
+          'SELECT subtotal, discount, coupon_code, shipping_fee, total_amount FROM orders WHERE id = ?'
+        ).get(orderId);
+        expect(stored).toEqual({
+          subtotal: 1600,
+          discount: 100,
+          coupon_code: 'FLOWER100',
+          shipping_fee: 0,
+          total_amount: 1500
+        });
+      });
+
+      it('accepts a coupon whose discount rounds down to 0', async () => {
+        // SPRING10 無門檻：小計 4 元時 10% 四捨五入為 0，有優惠碼但沒有折扣是合法的
+        const cart = await prepareCart(4);
+
+        const orderId = createOrderFromCart(buildArgs(cart, {
+          subtotal: 4,
+          discount: 0,
+          couponCode: 'SPRING10',
+          shipping: calculateShipping({ subtotal: 4, method: DELIVERY.method })
+        }));
+
+        const stored = db.prepare('SELECT discount, coupon_code, total_amount FROM orders WHERE id = ?').get(orderId);
+        expect(stored).toEqual({ discount: 0, coupon_code: 'SPRING10', total_amount: 124 });
+      });
+
+      const REJECTIONS = [
+        {
+          name: '用折扣前小計算運費（總額仍是 1,600 元）',
+          overrides: () => ({ shipping: calculateShipping({ subtotal: 1600, method: DELIVERY.method }) }),
+          message: /must equal subtotal - discount \+ shippingFee/
+        },
+        {
+          name: '總額被改小',
+          overrides: shipping => ({ shipping: { ...shipping(), totalAmount: 1400 } }),
+          message: /must equal subtotal - discount \+ shippingFee/
+        },
+        {
+          name: '運費與總額對不上',
+          overrides: shipping => ({ shipping: { ...shipping(), shippingFee: 999 } }),
+          message: /must equal subtotal - discount \+ shippingFee/
+        },
+        {
+          name: '折扣為負數',
+          overrides: () => ({ discount: -100 }),
+          message: /discount must be between 0 and the subtotal/
+        },
+        {
+          name: '折扣超過小計',
+          overrides: () => ({ discount: 1700 }),
+          message: /discount must be between 0 and the subtotal/
+        },
+        {
+          name: '折扣不是整數',
+          overrides: () => ({ discount: 100.5 }),
+          message: /order amounts must be integers/
+        },
+        {
+          name: '運費不是整數',
+          overrides: shipping => ({ shipping: { ...shipping(), shippingFee: 0.5 } }),
+          message: /order amounts must be integers/
+        },
+        {
+          name: '小計超過安全整數範圍',
+          overrides: () => ({ subtotal: 1e21 }),
+          message: /order amounts must be integers/
+        },
+        {
+          name: '有折扣卻沒有優惠碼',
+          overrides: () => ({ couponCode: null }),
+          message: /discount requires a couponCode/
+        }
+      ];
+
+      it.each(REJECTIONS)('rejects $name and writes nothing', async ({ overrides, message }) => {
+        const cart = await prepareCart();
+        const validShipping = () => buildArgs(cart).shipping;
+
+        expect(() => createOrderFromCart(buildArgs(cart, overrides(validShipping)))).toThrow(RangeError);
+        expect(() => createOrderFromCart(buildArgs(cart, overrides(validShipping)))).toThrow(message);
+        expectNothingWritten(cart);
+      });
+    });
+
     it('defines discount and coupon_code with defaults that keep orders without a coupon valid', () => {
       const columns = db.prepare('PRAGMA table_info(orders)').all();
       const discount = columns.find(column => column.name === 'discount');

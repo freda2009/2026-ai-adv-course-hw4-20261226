@@ -9,7 +9,8 @@
 - 優惠只折抵商品小計，不折抵運費；免運門檻改以折扣後的商品小計判斷；訂單總額 = 小計 − 折扣 + 運費，綠界付款金額與付款核對皆以折扣後金額為準
 - `orders` 新增 `discount`、`coupon_code` 欄位（既有資料庫自動補欄位，舊訂單折扣為 0）；建單、訂單列表／詳情與後台訂單回傳 `discount`、`coupon_code`；訂單詳情頁與後台詳情在有折扣時顯示優惠折扣
 - 優惠碼無法使用時回傳 400（`COUPON_INVALID`、`COUPON_EXPIRED`、`COUPON_MIN_SUBTOTAL`，`couponCode` 非字串為 `VALIDATION_ERROR`），不建立訂單、不扣庫存、不清空購物車
-- 新增 `tests/coupon.test.js`、`tests/orderCoupon.test.js` 與整合測試 6 項；Unit/API 測試 87 → 180 項、Integration 16 → 22 項
+- `createOrderFromCart` 寫入前新增金額一致性檢查：`totalAmount` 必須等於 `subtotal - discount + shippingFee`（擋下「用折扣前小計算運費」這類呼叫端錯誤），金額改以 `Number.isSafeInteger` 判斷
+- 新增 `tests/coupon.test.js`、`tests/orderCoupon.test.js`、整合測試 20 項（優惠碼 6、建單金額防線 11、既有資料庫 migration 3，後者為新檔 `database-migration.integration.test.js`）；Unit/API 測試 87 → 180 項、Integration 16 → 36 項
 
 ### Changed
 - 抽出 `src/services/orderService.js`（訂單查詢、序列化與建單 transaction）與 `src/services/paymentService.js`（QueryTradeInfo 結果判斷與付款狀態更新）
