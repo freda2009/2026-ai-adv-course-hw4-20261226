@@ -1,6 +1,75 @@
 # AI Review 報告：訂單、付款、運費、購物車
 
 - 審查日期：2026-12-26
+- 審查基準：`main` @ `343a0ea`
+- 範圍：訂單（`orderRoutes` / `adminOrderRoutes` / `orderService`）、付款（`paymentService` / `ecpay`）、運費（`shipping`）、購物車（`cartRoutes`）、相關測試
+- 第 1～12 節記錄的是**審查當時（修復前）**的狀態；修復結果與未處理項目見[第 13 節](#13-修復狀態)。
+
+## 1. 審查方式
+
+| 角色 | 做了什麼 | 限制 |
+|---|---|---|
+| `security-reviewer` | 靜態審查權限、身分驗證、金流驗證、輸入驗證 | 唯讀，沒有執行程式 |
+| `code-reviewer` | 靜態審查業務邏輯、專案規範、測試完整性 | 唯讀，沒有執行程式，**無 diff** 可比對，無法判斷測試是否曾被刪除 |
+| `test-runner` | 執行 `test:unit`、`test:integration` | 每個指令只跑 1 次，**未檢查 flaky**；未跑 acceptance 與 E2E |
+| 主 session | 核對 reviewer 的關鍵結論、重現最嚴重的問題 | 只核對下表標示的項目 |
+
+每個問題都標示驗證狀態，請依此判斷可信度：
+
+- **已重現**：實際執行並觀察到結果
+- **已核對**：主 session 親自讀過對應程式碼，確認屬實
+- **靜態推論**：僅 reviewer 的靜態分析，未獨立驗證
+
+## 2. 測試結果（修復前）
+
+| 指令 | 結果 | 耗時 |
+|---|---|---|
+| `npm run test:unit` | 通過：7 個檔案 / 54 個測試，**1 個 skipped** | 3.10 秒 |
+| `npm run test:integration` | 通過：1 個檔案 / 10 個測試，0 skipped | 0.68 秒 |
+
+**測試全綠不代表沒有問題。** 下面的必修項目 M1、M2、M3、M4 都沒有被現有測試抓到：M1 是因為對應的測試被 `it.skip`，其餘三項是因為根本沒有測試。
+
+唯一被跳過的測試是 `tests/shipping.test.js:29` 的「商品小計 1,500 元時免基本運費」，沒有任何註解說明原因。它剛好遮住 M1。
+
+## 3. 問題總覽
+
+| 類別 | 數量 | 說明 |
+|---|---|---|
+| 必修 | 4 | 金額錯誤、越權讀取、驗簽繞過，不建議在修好前上線 |
+| 建議修正 | 7 | 影響正式環境安全或穩定性 |
+| 後續改善 | 11 | 縱深防禦、可維護性、小問題 |
+| 測試問題 | 5 | 缺口與測試本身的弱點 |
+
+## 4. 必修
+
+### M1. 免運門檻邊界錯誤：`>` 應為 `>=`
+
+- **驗證狀態**：已核對（程式碼 + 測試輸出）
+- **位置**：`src/utils/shipping.js:40`、`public/js/pages/checkout.js:28`、`tests/shipping.test.js:29`
+- **發現者**：code-reviewer、security-reviewer，主 session 核對
+- **問題**：
+  - 後端 `qualifiesForFreeShipping` 是 `subtotal > 1500`，前端結帳頁是 `cartTotal >= 1500`。
+  - 文件一致寫「**滿** 1,500 元免基本運費」（`docs/FEATURES.md:232`、`docs/README.md:70`、`docs/ARCHITECTURE.md:420`），所以後端錯了。
+  - 小計剛好 1,500 元時，結帳頁顯示運費 0，後端建單卻收 120 元並以較高金額送綠界，使用者看到的金額與實際扣款不同。
+  - 唯一測 1,500 邊界的測試被 `it.skip`，因此 CI 維持全綠。
+  - code-reviewer 舉例：種子商品「紫色鬱金香盆栽」750 元買 2 件剛好 1,500 元（此例未獨立核對）。
+- **建議**：改為 `>=`，移除 `.skip` 且**不要改斷言**，並補一個 API 層「小計剛好 1,500 元」的測試。
+- **關聯**：`tests/acceptance/coupon.test.js:74`（折扣後剛好 1,500 元）也依賴這個修正。
+
+### M2. `PATCH /api/cart/:itemId` 未驗證正整數，可用極小數量以運費價格下單
+
+- **驗證狀態**：**已重現**（記憶體 DB，詳見第 8 節）
+- **位置**：`src/routes/cartRoutes.js:296-299`（POST 在 `:195` 有用 `parsePositiveInteger`，PATCH 沒有）
+- **發現者**：code-reviewer、security-reviewer
+- **問題**：PATCH 只做 `Number(quantity)` 加 `isNaN`，違反 `docs/FEATURES.md` 的數量規格。實測結果：
+
+  | 送出的 `quantity` | 結果 |
+  |---|---|
+  | `0`、`-5`、`null`、`""` | HTTP **500** `INTERNAL_ERROR`（DB 的 `CHECK(quantity > 0)` 擋下，但應回 400） |
+  | `1.5`、`0.5`、`1e-300` | HTTP **200**，以 REAL 存入資料庫 |
+  | `true` | HTTP 200，被轉成 1 |
+  | `"2"`（字串） | HTTP 200，被轉成 2 |
+
 - **可被利用的後果**（已重現至建單層）：
   - 3,980 元的商品，`quantity=1e-300` 建單成功（HTTP 201）：`subtotal = 3.98e-297`（REAL），`total_amount = 60`（只剩運費），**庫存 15 → 15，完全不扣**。
   - `quantity=1.5` 建單成功：庫存從 15 變成 **13.5**，違反「金額與庫存一律整數」。
