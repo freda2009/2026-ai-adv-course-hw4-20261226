@@ -28,7 +28,7 @@ function findOrderForUser(orderId, userId) {
 
 function listOrdersForUser(userId) {
   return db.prepare(
-    `SELECT id, order_no, subtotal, shipping_fee, shipping_method,
+    `SELECT id, order_no, subtotal, discount, coupon_code, shipping_fee, shipping_method,
             is_remote_area, is_express, total_amount, status, created_at
      FROM orders WHERE user_id = ? ORDER BY created_at DESC`
   ).all(userId);
@@ -85,7 +85,9 @@ function isOrderNoCollision(err) {
 /**
  * Create an order from the member's cart in one transaction:
  * insert order → snapshot items → deduct stock → clear cart.
- * Amounts must already be calculated by the caller.
+ * Amounts must already be calculated by the caller:
+ * `subtotal` is the pre-discount item total, `discount` the coupon discount (0 when none),
+ * and `shipping.totalAmount` the final amount = subtotal - discount + shipping fee.
  * `generateNo` is injectable so tests can force an order number collision.
  */
 function createOrderFromCart({
@@ -94,6 +96,8 @@ function createOrderFromCart({
   delivery,
   cartItems,
   subtotal,
+  discount = 0,
+  couponCode = null,
   shipping,
   generateNo = generateOrderNo
 }) {
@@ -101,8 +105,16 @@ function createOrderFromCart({
   if (findInvalidQuantityItems(cartItems).length > 0) {
     throw new RangeError('cart item quantity must be a positive integer');
   }
-  if (!Number.isInteger(subtotal) || !Number.isInteger(shipping.totalAmount)) {
+  if (!Number.isInteger(subtotal) || !Number.isInteger(discount) || !Number.isInteger(shipping.totalAmount)) {
     throw new RangeError('order amounts must be integers');
+  }
+  if (discount < 0 || discount > subtotal) {
+    throw new RangeError('discount must be between 0 and the subtotal');
+  }
+  // 有優惠碼但折扣為 0 是合法的（例如 SPRING10 無門檻，小計 4 元時 10% 四捨五入為 0）；
+  // 但沒有優惠碼就不可能有折扣
+  if (couponCode === null && discount !== 0) {
+    throw new RangeError('discount requires a couponCode');
   }
 
   for (let attempt = 1; ; attempt += 1) {
@@ -114,6 +126,8 @@ function createOrderFromCart({
         delivery,
         cartItems,
         subtotal,
+        discount,
+        couponCode,
         shipping
       });
     } catch (err) {
@@ -124,16 +138,26 @@ function createOrderFromCart({
   }
 }
 
-function insertOrderWithItems({ orderNo, userId, recipient, delivery, cartItems, subtotal, shipping }) {
+function insertOrderWithItems({
+  orderNo,
+  userId,
+  recipient,
+  delivery,
+  cartItems,
+  subtotal,
+  discount,
+  couponCode,
+  shipping
+}) {
   const orderId = uuidv4();
   const merchantTradeNo = orderNo.replace(/-/g, '');
 
   const insertOrder = db.prepare(
     `INSERT INTO orders (
        id, order_no, user_id, recipient_name, recipient_email, recipient_address,
-       subtotal, shipping_fee, shipping_method, is_remote_area, is_express,
+       subtotal, discount, coupon_code, shipping_fee, shipping_method, is_remote_area, is_express,
        total_amount, merchant_trade_no
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertItem = db.prepare(
     `INSERT INTO order_items (id, order_id, product_id, product_name, product_price, quantity)
@@ -151,6 +175,8 @@ function insertOrderWithItems({ orderNo, userId, recipient, delivery, cartItems,
       recipient.email,
       recipient.address,
       subtotal,
+      discount,
+      couponCode,
       shipping.shippingFee,
       delivery.method,
       delivery.isRemoteArea ? 1 : 0,
