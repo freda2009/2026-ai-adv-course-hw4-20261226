@@ -109,7 +109,8 @@
     │   ├── coupon.test.js           # Issue A：結帳優惠碼
     │   ├── cancel-order.test.js     # Issue B：取消未付款訂單並回補庫存
     │   └── order-filter.test.js     # Issue C：我的訂單篩選與分頁
-    ├── shipping.test.js            # Shipping 模組單元測試（13 項）
+    ├── shipping.test.js            # Shipping 模組單元測試（15 項）
+    ├── payment.test.js             # isTradePaid 付款結果判斷單元測試（簽章、交易編號、金額）
     ├── auth.test.js                # 認證 API 測試
     ├── products.test.js            # 商品 API 測試
     ├── cart.test.js                # 購物車 API 測試
@@ -402,7 +403,7 @@ server.js
 ├─ 4. 檢查每個品項庫存是否充足 → 400 STOCK_INSUFFICIENT（列出所有不足商品名稱）
 ├─ 5. 計算 subtotal = Σ(price × quantity)
 ├─ 6. Shipping 模組計算 shippingFee 與 totalAmount = subtotal + shippingFee
-├─ 7. 生成 orderNo: ORD-YYYYMMDD-{5碼UUID}
+├─ 7. 生成 orderNo: ORD-YYYYMMDD-{5碼UUID}（UNIQUE 衝突時重新產生，最多 5 次）
 │
 └─ 8. 🔒 Transaction 開始
      ├─ INSERT orders 記錄

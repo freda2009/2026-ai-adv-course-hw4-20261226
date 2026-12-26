@@ -260,12 +260,13 @@
 1. 驗證收件人欄位、Email 格式及配送條件
 2. 從 `cart_items JOIN products` 取得購物車品項（僅查 `user_id`，不含 session）
 3. 購物車為空 → 400 CART_EMPTY
-4. 逐品項檢查庫存，不足者收集名稱 → 400「以下商品庫存不足：名稱1, 名稱2」
-5. 依資料庫價格計算 `subtotal = Σ(price × quantity)`
-6. 調用 Shipping 模組計算 `shippingFee`，並得 `totalAmount = subtotal + shippingFee`
-7. 生成 `orderNo = ORD-YYYYMMDD-{5碼UUID大寫}`（日期採台北時間）
-8. **Transaction**：INSERT order（含配送快照） → INSERT order_items（快照名稱+價格） → UPDATE stock → DELETE cart_items
-9. 回傳 201 + 訂單詳情（含 `subtotal`、`shipping_fee`、`total_amount`）
+4. 購物車內若有數量不是正整數的品項（舊版 `PATCH /api/cart/:itemId` 曾允許小數量而遺留的資料）→ 400 VALIDATION_ERROR「以下商品的數量必須為正整數，請重新調整購物車：名稱」，不建立訂單、不動庫存
+5. 逐品項檢查庫存，不足者收集名稱 → 400「以下商品庫存不足：名稱1, 名稱2」
+6. 依資料庫價格計算 `subtotal = Σ(price × quantity)`
+7. 調用 Shipping 模組計算 `shippingFee`，並得 `totalAmount = subtotal + shippingFee`（小計**滿** 1,500 元即免基本運費，剛好 1,500 元也算）
+8. 生成 `orderNo = ORD-YYYYMMDD-{5碼UUID大寫}`（日期採台北時間）；若與既有訂單編號重複（`order_no` UNIQUE 衝突），整筆 transaction 回滾後重新產生，最多嘗試 5 次
+9. **Transaction**：INSERT order（含配送快照） → INSERT order_items（快照名稱+價格） → UPDATE stock → DELETE cart_items
+10. 回傳 201 + 訂單詳情（含 `subtotal`、`shipping_fee`、`total_amount`）
 
 **錯誤情境**：
 
@@ -274,6 +275,7 @@
 | 400 | VALIDATION_ERROR | 缺少收件人欄位，或欄位不是字串 |
 | 400 | VALIDATION_ERROR | Email 格式不正確 |
 | 400 | VALIDATION_ERROR | 配送方式不支援，或偏遠/急件旗標非 boolean |
+| 400 | VALIDATION_ERROR | 購物車內有數量不是正整數的品項 |
 | 400 | CART_EMPTY | 購物車為空 |
 | 400 | STOCK_INSUFFICIENT | 庫存不足（訊息中列出所有不足商品名稱） |
 
@@ -376,9 +378,9 @@
 1. 查詢訂單（驗證 user_id 與訂單存在）
 2. 訂單已非 pending → 直接回傳現有狀態
 3. 訂單無 `merchant_trade_no` → 400
-4. 呼叫綠界 `POST /Cashier/QueryTradeInfo/V5`（TimeStamp 每次重新產生，有效期 3 分鐘）
-5. `TradeStatus === '1'` 時，先驗證回應的 CheckMacValue，並核對 `MerchantTradeNo`、`TradeAmt` 與訂單一致；任一不符 → 500 `ECPAY_QUERY_ERROR`，訂單維持 pending
-6. 驗證通過 → 以 `WHERE status = 'pending'` 條件更新為 `paid`（狀態不可逆），回傳成功
+4. 呼叫綠界 `POST /Cashier/QueryTradeInfo/V5`（TimeStamp 每次重新產生，有效期 3 分鐘；等待上限 10 秒，逾時視同查詢失敗 → 500 `ECPAY_QUERY_ERROR`）
+5. `TradeStatus === '1'` 時，先驗證回應的 CheckMacValue（**缺少 CheckMacValue 視同驗證失敗**，不可略過驗證），並核對 `MerchantTradeNo`、`TradeAmt` 與訂單一致；任一不符 → 500 `ECPAY_QUERY_ERROR`，訂單維持 pending
+6. 驗證通過 → 以 `WHERE status = 'pending'` 條件更新為 `paid`（狀態不可逆）。依資料庫**實際狀態**回覆：為 `paid` 才回「付款成功」；若等待綠界期間訂單已被改成其他狀態（例如 `failed`），回覆如實說明「無法標記為已付款」並記錄 log 供人工處理
 7. 其他 TradeStatus → 回傳「尚未完成付款」，不改變訂單狀態
 
 **錯誤情境**：

@@ -12,6 +12,7 @@ const {
   getOrderItemSummaries,
   getCheckoutItems,
   findInsufficientItems,
+  findInvalidQuantityItems,
   createOrderFromCart
 } = require('../services/orderService');
 const { isTradePaid, markOrderPaid } = require('../services/paymentService');
@@ -161,6 +162,17 @@ router.post('/', (req, res) => {
       data: null,
       error: 'CART_EMPTY',
       message: '購物車為空'
+    });
+  }
+
+  // 舊版 PATCH /api/cart 曾允許小數量；這類購物車資料不得成立訂單
+  const invalidQuantityItems = findInvalidQuantityItems(cartItems);
+  if (invalidQuantityItems.length > 0) {
+    const names = invalidQuantityItems.map(i => i.product_name).join(', ');
+    return res.status(400).json({
+      data: null,
+      error: 'VALIDATION_ERROR',
+      message: `以下商品的數量必須為正整數，請重新調整購物車：${names}`
     });
   }
 
@@ -344,11 +356,14 @@ router.get('/', (req, res) => {
  *                   nullable: true
  *                 message:
  *                   type: string
+ *       401:
+ *         description: 未登入或 JWT 無效
  *       404:
- *         description: 訂單不存在
+ *         description: 訂單不存在或非本人所有
  */
 router.get('/:id', (req, res) => {
-  const order = findOrderById(req.params.id);
+  // 查詢條件含 user_id：他人的訂單與不存在的訂單一律回 404，不洩漏訂單是否存在
+  const order = findOrderForUser(req.params.id, req.user.userId);
 
   if (!order) {
     return res.status(404).json({ data: null, error: 'NOT_FOUND', message: '訂單不存在' });
@@ -519,12 +534,20 @@ router.post('/:id/check-payment', async (req, res) => {
 
     if (isTradePaid(order, result)) {
       markOrderPaid(order.id);
+      // 等待綠界回應期間訂單狀態可能已被改動，以資料庫實際狀態決定回覆內容
       const updated = findOrderById(order.id);
       const items = getOrderItemSummaries(order.id);
+      if (updated.status !== 'paid') {
+        console.error(
+          `[ECPay] Order ${order.id} is paid at ECPay but its local status is "${updated.status}"`
+        );
+      }
       return res.json({
         data: { ...serializeOrder(updated), items },
         error: null,
-        message: '付款成功'
+        message: updated.status === 'paid'
+          ? '付款成功'
+          : '綠界已收到付款，但訂單狀態已變更，無法標記為已付款，請聯絡客服'
       });
     }
 

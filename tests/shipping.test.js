@@ -26,7 +26,7 @@ describe('Shipping module', () => {
       expect(result.shippingFee).toBe(120);
     });
 
-    it.skip('商品小計 1,500 元時免基本運費', () => {
+    it('商品小計 1,500 元時免基本運費', () => {
       const result = calculateShipping({ subtotal: 1500, method: HOME_DELIVERY });
 
       expect(result.qualifiesForFreeShipping).toBe(true);
@@ -84,6 +84,8 @@ describe('Shipping module', () => {
   describe('輸入驗證', () => {
     it.each([
       ['負數小計', { subtotal: -1, method: HOME_DELIVERY }],
+      ['NaN 小計', { subtotal: NaN, method: HOME_DELIVERY }],
+      ['Infinity 小計', { subtotal: Infinity, method: HOME_DELIVERY }],
       ['不支援的配送方式', { subtotal: 1000, method: 'drone' }],
       ['非 boolean 的條件旗標', { subtotal: 1000, method: HOME_DELIVERY, isRemoteArea: 1 }]
     ])('拒絕%s', (_label, input) => {

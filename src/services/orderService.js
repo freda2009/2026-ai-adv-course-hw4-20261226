@@ -59,14 +59,73 @@ function findInsufficientItems(cartItems) {
   return cartItems.filter(item => item.quantity > item.product_stock);
 }
 
+function isPositiveInteger(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+/**
+ * Cart rows whose quantity is not a positive integer (e.g. 1.5 or 1e-300 saved
+ * by an older version of PATCH /api/cart). SQLite stores them as REAL without
+ * complaint, so an order must never be built from them.
+ */
+function findInvalidQuantityItems(cartItems) {
+  return cartItems.filter(item => !isPositiveInteger(item.quantity));
+}
+
+// An order number is only 5 random characters per day, so a rare UNIQUE collision
+// is retried with a fresh number instead of surfacing as a 500.
+const MAX_ORDER_NO_ATTEMPTS = 5;
+
+function isOrderNoCollision(err) {
+  return err
+    && err.code === 'SQLITE_CONSTRAINT_UNIQUE'
+    && /orders\.order_no/.test(err.message);
+}
+
 /**
  * Create an order from the member's cart in one transaction:
  * insert order → snapshot items → deduct stock → clear cart.
  * Amounts must already be calculated by the caller.
+ * `generateNo` is injectable so tests can force an order number collision.
  */
-function createOrderFromCart({ userId, recipient, delivery, cartItems, subtotal, shipping }) {
+function createOrderFromCart({
+  userId,
+  recipient,
+  delivery,
+  cartItems,
+  subtotal,
+  shipping,
+  generateNo = generateOrderNo
+}) {
+  // Last line of defence: amounts and stock are whole numbers (see docs/DEVELOPMENT.md)
+  if (findInvalidQuantityItems(cartItems).length > 0) {
+    throw new RangeError('cart item quantity must be a positive integer');
+  }
+  if (!Number.isInteger(subtotal) || !Number.isInteger(shipping.totalAmount)) {
+    throw new RangeError('order amounts must be integers');
+  }
+
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return insertOrderWithItems({
+        orderNo: generateNo(),
+        userId,
+        recipient,
+        delivery,
+        cartItems,
+        subtotal,
+        shipping
+      });
+    } catch (err) {
+      if (!isOrderNoCollision(err) || attempt >= MAX_ORDER_NO_ATTEMPTS) {
+        throw err;
+      }
+    }
+  }
+}
+
+function insertOrderWithItems({ orderNo, userId, recipient, delivery, cartItems, subtotal, shipping }) {
   const orderId = uuidv4();
-  const orderNo = generateOrderNo();
   const merchantTradeNo = orderNo.replace(/-/g, '');
 
   const insertOrder = db.prepare(
@@ -121,5 +180,6 @@ module.exports = {
   getOrderItemSummaries,
   getCheckoutItems,
   findInsufficientItems,
+  findInvalidQuantityItems,
   createOrderFromCart
 };

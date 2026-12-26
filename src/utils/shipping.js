@@ -36,8 +36,9 @@ function assertValidInput({ subtotal, method, isRemoteArea, isExpress }) {
   }
 }
 
+// "滿" 1,500 元即免基本運費，剛好等於門檻也算（與結帳頁、文件一致）
 function qualifiesForFreeShipping(subtotal) {
-  return subtotal > SHIPPING_RATES.FREE_SHIPPING_THRESHOLD;
+  return subtotal >= SHIPPING_RATES.FREE_SHIPPING_THRESHOLD;
 }
 
 function calculateSurcharges(options) {

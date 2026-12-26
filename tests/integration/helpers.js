@@ -9,7 +9,16 @@ const clearDatabase = db.transaction(() => {
   db.prepare('DELETE FROM users').run();
 });
 
+// resetDatabase 會清空所有資料表；環境變數被改掉時，絕不能清到專案的 database.sqlite
+function assertInMemoryDatabase() {
+  const main = getMainDatabaseInfo();
+  if (!main || main.file !== '') {
+    throw new Error(`Integration tests must use an in-memory SQLite database, got "${main && main.file}"`);
+  }
+}
+
 function resetDatabase() {
+  assertInMemoryDatabase();
   db.exec('DROP TRIGGER IF EXISTS integration_fail_second_order_item');
   clearDatabase();
 }

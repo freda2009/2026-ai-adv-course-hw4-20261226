@@ -514,8 +514,11 @@
               }
             }
           },
+          "401": {
+            "description": "未登入或 JWT 無效"
+          },
           "404": {
-            "description": "訂單不存在"
+            "description": "訂單不存在或非本人所有"
           }
         }
       }
@@ -901,10 +904,13 @@
             }
           },
           "400": {
-            "description": "庫存不足"
+            "description": "quantity 不是正整數（VALIDATION_ERROR），或超過庫存（STOCK_INSUFFICIENT）"
+          },
+          "401": {
+            "description": "JWT 無效或已過期"
           },
           "404": {
-            "description": "購物車項目不存在"
+            "description": "購物車項目不存在或非本人所有"
           }
         }
       },

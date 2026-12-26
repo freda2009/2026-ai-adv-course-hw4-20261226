@@ -285,17 +285,20 @@ router.post('/', dualAuth, (req, res) => {
  *                 message:
  *                   type: string
  *       400:
- *         description: 庫存不足
+ *         description: quantity 不是正整數（VALIDATION_ERROR），或超過庫存（STOCK_INSUFFICIENT）
+ *       401:
+ *         description: JWT 無效或已過期
  *       404:
- *         description: 購物車項目不存在
+ *         description: 購物車項目不存在或非本人所有
  */
 router.patch('/:itemId', dualAuth, (req, res) => {
   const { itemId } = req.params;
   const { quantity } = req.body;
 
-  const qty = Number(quantity);
-  if (Number.isNaN(qty)) {
-    return res.status(400).json({ data: null, error: 'VALIDATION_ERROR', message: 'quantity 必須為數字' });
+  // 與 POST 相同：只接受正整數，拒絕 0、負數、小數、null、布林與陣列
+  const qty = parsePositiveInteger(quantity);
+  if (qty === null) {
+    return res.status(400).json({ data: null, error: 'VALIDATION_ERROR', message: 'quantity 必須為正整數' });
   }
 
   const owner = getOwnerCondition(req);

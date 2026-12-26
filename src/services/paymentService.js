@@ -12,7 +12,12 @@ function isTradePaid(order, tradeInfo, config = ECPAY_CONFIG) {
     return false;
   }
 
-  if (tradeInfo.CheckMacValue && !verifyCheckMacValue(tradeInfo, config.hashKey, config.hashIV)) {
+  // 缺少簽章視同驗證失敗（fail-closed），不能因為沒帶 CheckMacValue 就略過驗證
+  if (!tradeInfo.CheckMacValue) {
+    throw new Error('QueryTradeInfo CheckMacValue missing');
+  }
+
+  if (!verifyCheckMacValue(tradeInfo, config.hashKey, config.hashIV)) {
     throw new Error('QueryTradeInfo CheckMacValue mismatch');
   }
 

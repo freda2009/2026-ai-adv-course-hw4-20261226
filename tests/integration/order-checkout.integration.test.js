@@ -5,6 +5,8 @@ const {
   generateCheckMacValue,
   verifyCheckMacValue
 } = require('../../src/utils/ecpay');
+const { calculateShipping } = require('../../src/utils/shipping');
+const { createOrderFromCart, getCheckoutItems } = require('../../src/services/orderService');
 const {
   db,
   resetDatabase,
@@ -367,6 +369,8 @@ describe('Order checkout integration flow', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe(ECPAY_CONFIG.queryTradeInfoUrl);
     expect(options.method).toBe('POST');
+    // 綠界無回應時要能逾時中止，不能讓請求無限期卡住
+    expect(options.signal).toBeInstanceOf(AbortSignal);
     const requestParams = Object.fromEntries(new URLSearchParams(options.body));
     expect(requestParams).toMatchObject({
       MerchantID: ECPAY_CONFIG.merchantId,
@@ -432,6 +436,15 @@ describe('Order checkout integration flow', () => {
         MerchantTradeNo: merchantTradeNo,
         TradeAmt: '1',
         TradeStatus: '1'
+      }),
+      // Paid but not signed at all: a missing CheckMacValue must not skip verification
+      `MerchantID=${ECPAY_CONFIG.merchantId}&MerchantTradeNo=${merchantTradeNo}&TradeAmt=${order.total_amount}&TradeStatus=1`,
+      // Valid signature, but it belongs to a different order
+      signedTradeInfo({
+        MerchantID: ECPAY_CONFIG.merchantId,
+        MerchantTradeNo: 'ORD00000000ZZZZZ',
+        TradeAmt: String(order.total_amount),
+        TradeStatus: '1'
       })
     ];
 
@@ -451,5 +464,139 @@ describe('Order checkout integration flow', () => {
       expect(response.body.error).toBe('ECPAY_QUERY_ERROR');
       expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('pending');
     }
+  });
+
+  describe('check-payment 期間訂單狀態被改動', () => {
+    function stubPaidResponseThatChangesStatus(order, newStatus) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        // 模擬「等待綠界回應的這段時間，訂單已被別的流程改掉」
+        text: async () => {
+          db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(newStatus, order.id);
+          return signedTradeInfo({
+            MerchantID: ECPAY_CONFIG.merchantId,
+            MerchantTradeNo: order.order_no.replace(/-/g, ''),
+            TradeAmt: String(order.total_amount),
+            TradeStatus: '1'
+          });
+        }
+      }));
+    }
+
+    it('does not claim success when the order can no longer be marked paid', async () => {
+      const { token, order } = await createPendingOrder(primaryProduct, 'ecpay-race-failed@example.com');
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      stubPaidResponseThatChangesStatus(order, 'failed');
+
+      const response = await request(app)
+        .post(`/api/orders/${order.id}/check-payment`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expectEnvelope(response, 200);
+      expect(response.body.data.status).toBe('failed');
+      expect(response.body.message).not.toBe('付款成功');
+      expect(response.body.message).toContain('無法標記為已付款');
+      expect(db.prepare('SELECT status FROM orders WHERE id = ?').get(order.id).status).toBe('failed');
+      // 綠界已收款但本地沒能標記，必須留下紀錄方便人工處理
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`Order ${order.id} is paid at ECPay`));
+    });
+
+    it('still reports success when a concurrent request already marked it paid', async () => {
+      const { token, order } = await createPendingOrder(primaryProduct, 'ecpay-race-paid@example.com');
+      stubPaidResponseThatChangesStatus(order, 'paid');
+
+      const response = await request(app)
+        .post(`/api/orders/${order.id}/check-payment`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expectEnvelope(response, 200);
+      expect(response.body.data.status).toBe('paid');
+      expect(response.body.message).toBe('付款成功');
+    });
+  });
+
+  describe('訂單編號碰撞', () => {
+    const RECIPIENT = { name: '碰撞測試', email: 'collision@example.com', address: '台北市測試路 1 號' };
+    const DELIVERY = { method: 'home_delivery', isRemoteArea: false, isExpress: false };
+
+    async function prepareSecondMemberCart() {
+      const second = await registerMember('collision-second@example.com');
+      await addProductToCart(second.token, primaryProduct.id, 1);
+      const cartItems = getCheckoutItems(second.user.id);
+      const subtotal = cartItems.reduce((sum, item) => sum + item.product_price * item.quantity, 0);
+      const shipping = calculateShipping({ subtotal, method: DELIVERY.method });
+      return { userId: second.user.id, cartItems, subtotal, shipping };
+    }
+
+    const getStock = () => db.prepare('SELECT stock FROM products WHERE id = ?').get(primaryProduct.id).stock;
+
+    it('retries with a fresh order number instead of failing on a UNIQUE collision', async () => {
+      const first = await createPendingOrder(primaryProduct, 'collision-first@example.com');
+      const cart = await prepareSecondMemberCart();
+      const stockBefore = getStock();
+
+      const candidates = [first.order.order_no, first.order.order_no, 'ORD-20260101-FRESH'];
+      const generateNo = vi.fn(() => candidates.shift());
+
+      const orderId = createOrderFromCart({
+        ...cart,
+        recipient: RECIPIENT,
+        delivery: DELIVERY,
+        generateNo
+      });
+
+      expect(generateNo).toHaveBeenCalledTimes(3);
+      const stored = db.prepare('SELECT order_no, merchant_trade_no FROM orders WHERE id = ?').get(orderId);
+      expect(stored).toEqual({ order_no: 'ORD-20260101-FRESH', merchant_trade_no: 'ORD20260101FRESH' });
+      // 撞號的嘗試必須完整回滾：只扣一次庫存、只留下一筆新訂單
+      expect(getStock()).toBe(stockBefore - 1);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(2);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(cart.userId).n).toBe(0);
+    });
+
+    it('gives up after repeated collisions and leaves stock, orders and cart untouched', async () => {
+      const first = await createPendingOrder(primaryProduct, 'collision-first@example.com');
+      const cart = await prepareSecondMemberCart();
+      const stockBefore = getStock();
+      const generateNo = vi.fn(() => first.order.order_no);
+
+      expect(() => createOrderFromCart({
+        ...cart,
+        recipient: RECIPIENT,
+        delivery: DELIVERY,
+        generateNo
+      })).toThrow(/UNIQUE constraint failed: orders\.order_no/);
+
+      expect(generateNo).toHaveBeenCalledTimes(5);
+      expect(getStock()).toBe(stockBefore);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(1);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE user_id = ?').get(cart.userId).n).toBe(1);
+    });
+
+    it('does not retry on errors other than an order number collision', async () => {
+      const cart = await prepareSecondMemberCart();
+      const generateNo = vi.fn(() => { throw new Error('boom'); });
+
+      expect(() => createOrderFromCart({
+        ...cart,
+        recipient: RECIPIENT,
+        delivery: DELIVERY,
+        generateNo
+      })).toThrow('boom');
+      expect(generateNo).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses to build an order from a non-integer quantity even when called directly', async () => {
+      const cart = await prepareSecondMemberCart();
+      const badCart = { ...cart, cartItems: cart.cartItems.map(item => ({ ...item, quantity: 1e-300 })) };
+
+      expect(() => createOrderFromCart({
+        ...badCart,
+        recipient: RECIPIENT,
+        delivery: DELIVERY
+      })).toThrow(RangeError);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n).toBe(0);
+    });
   });
 });

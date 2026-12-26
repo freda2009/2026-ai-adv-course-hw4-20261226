@@ -14,6 +14,9 @@ ECPAY_CONFIG.baseUrl = ECPAY_CONFIG.isStaging
 ECPAY_CONFIG.aioCheckOutUrl = ECPAY_CONFIG.baseUrl + '/Cashier/AioCheckOut/V5';
 ECPAY_CONFIG.queryTradeInfoUrl = ECPAY_CONFIG.baseUrl + '/Cashier/QueryTradeInfo/V5';
 
+// QueryTradeInfo 的等待上限；超過即中止並視為查詢失敗（ECPAY_QUERY_ERROR）
+const QUERY_TRADE_INFO_TIMEOUT_MS = 10000;
+
 function ecpayUrlEncode(str) {
   let encoded = encodeURIComponent(str)
     .replace(/%20/g, '+')
@@ -157,10 +160,12 @@ async function queryTradeInfo(merchantTradeNo, config) {
 
   const body = new URLSearchParams(params).toString();
 
+  // 綠界無回應時不讓請求（與前端按鈕）無限期卡住；逾時視同查詢失敗
   const response = await fetch(cfg.queryTradeInfoUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
+    signal: AbortSignal.timeout(QUERY_TRADE_INFO_TIMEOUT_MS),
   });
 
   if (!response.ok) {

@@ -11,7 +11,21 @@
 - `scripts/generate-postman.js` 產生結果固定，同一份 OpenAPI 重跑不再出現亂數差異
 
 ### Fixed
+- 修正免運門檻邊界：商品小計剛好 1,500 元時，後端原本仍收基本運費（`>`），與結帳頁、文件的「滿 1,500 元免基本運費」不一致，改為 `>=`；並恢復被 `it.skip` 的邊界測試
+- 修正 `PATCH /api/cart/:itemId` 未驗證正整數：原本接受 `1.5`、`1e-300`（以 REAL 存入，可用極小數量以運費價格成立高價商品訂單且不扣庫存），`0`、負數、`null` 則回 500。改為與 POST 相同的正整數驗證，非法值回 400 `VALIDATION_ERROR`
+- 建單時拒絕購物車內數量非正整數的品項（400 `VALIDATION_ERROR`），並在 `createOrderFromCart` 加入整數防禦檢查，處理舊版遺留的髒資料
+- 修正 `GET /api/orders/:id` 未檢查訂單擁有者：他人的訂單原本可被任何已登入會員讀取（收件人姓名、Email、地址），改為查詢含 `user_id`，他人訂單回 404
+- 修正付款結果驗證：綠界回應缺少 `CheckMacValue` 時原本會略過驗簽，改為視同驗證失敗
+- `check-payment` 改依資料庫實際狀態回覆，等待綠界期間訂單狀態被改動時不再一律回「付款成功」
+- 訂單編號（5 碼隨機）發生 UNIQUE 衝突時，建單自動重新產生並重試（最多 5 次），不再回 500
+- `queryTradeInfo` 加上 10 秒逾時，綠界無回應時不再讓請求無限期等待
 - 修正 macOS 上 Vitest 測試隨機失敗（401、200 或逾時）：supertest 自開的臨時伺服器綁在 `::`、卻連到 `127.0.0.1`，可能連到同埠的其他程式。新增 `tests/setup/testServer.js` 先在 `127.0.0.1` 開好伺服器，Unit、Integration 與驗收測試皆改用它
+
+### Tests
+- 新增 `tests/payment.test.js`（`isTradePaid`）；補齊購物車 PATCH 非法數量、庫存邊界、擁有者隔離、JWT 優先與無效 Bearer 不降級；訂單越權、免運門檻 1,499／1,500／1,501、庫存剛好等於購買量、客戶端傳入金額與狀態須被忽略；後台訂單狀態篩選（pending／paid 區分）與 401／403；整合測試補缺簽章、交易編號不符、check-payment 競態與訂單編號碰撞重試
+- 收緊過寬的斷言（空購物車須為 `CART_EMPTY`、他人／不存在訂單須為 `NOT_FOUND`）
+- `tests/setup/testEnvironment.js` 固定 `ADMIN_EMAIL`、`ADMIN_PASSWORD`，測試不再受本機 `.env` 影響；Integration 的 `resetDatabase()` 先確認使用記憶體 DB 才清空資料表
+- Unit/API 測試 55 項（含 1 項 skip）→ 87 項，Integration 10 項 → 16 項
 
 ## [1.2.0] - 2026-10-06
 
