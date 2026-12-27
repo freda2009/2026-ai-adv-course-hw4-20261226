@@ -46,11 +46,11 @@ Skill 工具回錯（找不到、不允許模型呼叫、權限被拒等）時�
 - 只有**確定失敗**才修正，順序如下：
   1. 工作區必須乾淨（`git status --porcelain` 無輸出），否則回報後結束本輪。
   2. 取得任務鎖 `... issue-loop.js lock acquire <Issue 編號>`；取不到就結束本輪。
-  3. 數 Issue 上以 `Loop CI 修正｜` 開頭、且作者是自己的留言。已有 3 則 → 改為 `needs-human` 並留言說明，不再修。
-  4. **先**在 Issue 留言 `Loop CI 修正｜第 <N> 輪`（中斷也會計入次數）。
+  3. 修正輪數以 Issue 上的回報留言計算：只數作者是自己、以 `Loop 回報｜` 開頭且「本輪動作」為 CI 修正的留言。已有 3 則 → 改為 `needs-human` 並留言說明，不再修。
+  4. **先**依「每輪回報」格式在 Issue 留言，「本輪動作」寫 CI 修正（中斷也會計入次數）。
   5. 切到 PR 的分支（`git switch`，只用 `git pull --ff-only` 更新）。用 `gh run view <run id> --log-failed` 取得 log 交給 `test-runner` 分析，修正、本機測試通過後，套用 `git-commit` skill 的訊息格式直接 commit。啟動 Loop 即已授權在該 PR 分支上 commit，不必停下來問；不含 push `main`、amend 或改寫歷史。
   6. 推送前再查 `gh pr view <PR> --json state`，必須仍是 `OPEN`。只推該分支。
-  7. 留言補上 CI 狀態與下一步，`lock release <token>`。
+  7. 另留一則留言補上修正結果、CI 狀態與下一步（不以 `Loop 回報｜` 開頭，避免重複計算），`lock release <token>`。
 
   取得鎖之後，**任何提前結束**（超過 3 輪、`pull` 失敗、本機測試沒通過、PR 已合併或關閉、權限被拒）都要先 `lock release <token>` 再結束本輪。
 
@@ -62,6 +62,15 @@ Skill 工具回錯（找不到、不允許模型呼叫、權限被拒等）時�
 - **停止**只代表結束本輪或本次 Issue 任務。不要因此取消排程；排程只由使用者取消。
 - `needs-human` 的 Issue 不處理，但不擋住其他 `ready` Issue。
 
-## 回報
+## 每輪回報
 
-每輪在對話中用一兩句說明 action 與原因。只有實際做了變更時才在 Issue 留言。
+每輪在對話中用一兩句說明 action 與原因。本輪有動作，就在該 Issue 留言（跳過、等待不算動作）：
+
+```
+Loop 回報｜Issue #<編號>｜第 <N> 輪
+- 本輪動作：
+- CI 狀態：
+- 下一步：
+```
+
+`<N>` 是該 Issue 上自己的 `Loop 回報｜` 留言數加 1。
