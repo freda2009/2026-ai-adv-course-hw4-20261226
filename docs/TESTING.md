@@ -13,7 +13,7 @@
 ## 執行指令
 
 ```bash
-# 單元與 API 測試（10 個檔案、180 項測試）
+# 單元與 API 測試（11 個檔案、200 項測試）
 npm run test:unit
 
 # 結帳、訂單、DB、庫存、回滾、migration 與綠界整合測試（2 個檔案、36 項測試）
@@ -138,6 +138,7 @@ Integration Test 中有兩層防護：
 | `tests/shipping.test.js` | Shipping 純函式、門檻與附加費 |
 | `tests/coupon.test.js` | Coupon 純函式：三組優惠碼的門檻、四捨五入、上限、大小寫與空白、無效輸入（含 Unicode 與原型鏈字串） |
 | `tests/orderCoupon.test.js` | 建單套用優惠碼的 API：金額、免運以折扣後小計判斷、被拒絕時不動訂單／庫存／購物車、訂單詳情與列表欄位 |
+| `tests/orderList.test.js` | 訂單列表查詢參數規則、分頁順序、狀態篩選與不合法參數 |
 | `tests/auth.test.js` | 註冊、登入、重複 Email、個人資料、非字串欄位、JSON 格式錯誤 |
 | `tests/products.test.js` | 商品列表、分頁、詳情與 404 |
 | `tests/cart.test.js` | 訪客/會員購物車 CRUD、數量驗證、登入/註冊時合併訪客購物車（含庫存上限） |

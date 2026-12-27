@@ -15,8 +15,17 @@ createApp({
 
     onMounted(async function () {
       try {
-        const res = await apiFetch('/api/orders');
-        orders.value = res.data.orders;
+        // API 有分頁；訂單頁沒有分頁 UI，因此逐頁取回全部，避免較舊的訂單看不到
+        const all = [];
+        let page = 1;
+        let totalPages = 1;
+        do {
+          const res = await apiFetch('/api/orders?limit=50&page=' + page);
+          all.push(...res.data.orders);
+          totalPages = res.data.pagination.totalPages;
+          page += 1;
+        } while (page <= totalPages);
+        orders.value = all;
       } catch (e) {
         orders.value = [];
       } finally {
