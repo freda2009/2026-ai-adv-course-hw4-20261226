@@ -26,12 +26,20 @@ function findOrderForUser(orderId, userId) {
   return db.prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?').get(orderId, userId);
 }
 
-function listOrdersForUser(userId) {
-  return db.prepare(
+// One page of the member's own orders, newest first, plus the total matching the filter
+function listOrdersForUser(userId, { status = null, limit, offset }) {
+  const where = status === null ? 'user_id = ?' : 'user_id = ? AND status = ?';
+  const params = status === null ? [userId] : [userId, status];
+
+  const total = db.prepare(`SELECT COUNT(*) as count FROM orders WHERE ${where}`).get(...params).count;
+  // created_at 只精確到秒；以 rowid 做次排序，分頁才不會重複或遺漏
+  const orders = db.prepare(
     `SELECT id, order_no, subtotal, discount, coupon_code, shipping_fee, shipping_method,
             is_remote_area, is_express, total_amount, status, created_at
-     FROM orders WHERE user_id = ? ORDER BY created_at DESC`
-  ).all(userId);
+     FROM orders WHERE ${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`
+  ).all(...params, limit, offset);
+
+  return { orders, total };
 }
 
 function getOrderItems(orderId) {

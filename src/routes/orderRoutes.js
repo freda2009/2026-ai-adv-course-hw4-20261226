@@ -4,6 +4,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { queryTradeInfo } = require('../utils/ecpay');
 const { SHIPPING_METHODS, calculateShipping } = require('../utils/shipping');
 const { CouponError, applyCoupon } = require('../utils/coupon');
+const { parseOrderListQuery } = require('../utils/orderListQuery');
 const {
   serializeOrder,
   findOrderById,
@@ -274,6 +275,25 @@ router.post('/', (req, res) => {
  *     tags: [Orders]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: status
+ *         schema:
+ *           type: string
+ *           enum: [pending, paid, failed]
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           default: 1
+ *           minimum: 1
+ *       - in: query
+ *         name: limit
+ *         description: 超過 50 以 50 計
+ *         schema:
+ *           type: integer
+ *           default: 10
+ *           minimum: 1
  *     responses:
  *       200:
  *         description: 成功
@@ -314,17 +334,45 @@ router.post('/', (req, res) => {
  *                             type: string
  *                           created_at:
  *                             type: string
+ *                     pagination:
+ *                       type: object
+ *                       properties:
+ *                         total:
+ *                           type: integer
+ *                         page:
+ *                           type: integer
+ *                         limit:
+ *                           type: integer
+ *                         totalPages:
+ *                           type: integer
  *                 error:
  *                   type: string
  *                   nullable: true
  *                 message:
  *                   type: string
+ *       400:
+ *         description: status、page 或 limit 不合法（VALIDATION_ERROR）
+ *       401:
+ *         description: 未登入或 Token 無效
  */
 router.get('/', (req, res) => {
-  const orders = listOrdersForUser(req.user.userId);
+  const query = parseOrderListQuery(req.query);
+  if (query.errorMessage) {
+    return res.status(400).json({
+      data: null,
+      error: 'VALIDATION_ERROR',
+      message: query.errorMessage
+    });
+  }
+
+  const { page, limit } = query;
+  const { orders, total } = listOrdersForUser(req.user.userId, query);
 
   res.json({
-    data: { orders: orders.map(serializeOrder) },
+    data: {
+      orders: orders.map(serializeOrder),
+      pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
+    },
     error: null,
     message: '成功'
   });
