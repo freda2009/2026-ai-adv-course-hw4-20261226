@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- 我的訂單篩選與分頁（Issue #7）：`GET /api/orders` 支援 `status`、`page`、`limit`（最大 50），回傳 `pagination`；不合法參數回 400。新增 `tests/orderList.test.js`，Unit/API 測試 180 → 200 項
 - 結帳優惠碼（Issue #1）：新增 `src/utils/coupon.js` Coupon 模組，`POST /api/orders` 可傳入選填的 `couponCode`（不分大小寫）。`FLOWER100` 折 100 元（小計滿 800 元）、`SPRING10` 9 折最多折 300 元、`SUMMER50` 已失效
 - 優惠只折抵商品小計，不折抵運費；免運門檻改以折扣後的商品小計判斷；訂單總額 = 小計 − 折扣 + 運費，綠界付款金額與付款核對皆以折扣後金額為準
 - `orders` 新增 `discount`、`coupon_code` 欄位（既有資料庫自動補欄位，舊訂單折扣為 0）；建單、訂單列表／詳情與後台訂單回傳 `discount`、`coupon_code`；訂單詳情頁與後台詳情在有折扣時顯示優惠折扣
@@ -13,6 +14,7 @@
 - 新增 `tests/coupon.test.js`、`tests/orderCoupon.test.js`、整合測試 20 項（優惠碼 6、建單金額防線 11、既有資料庫 migration 3，後者為新檔 `database-migration.integration.test.js`）；Unit/API 測試 87 → 180 項、Integration 16 → 36 項
 
 ### Changed
+- `GET /api/orders` 由一次回傳全部改為分頁（預設每頁 10 筆）；訂單頁改為逐頁取回全部訂單
 - 抽出 `src/services/orderService.js`（訂單查詢、序列化與建單 transaction）與 `src/services/paymentService.js`（QueryTradeInfo 結果判斷與付款狀態更新）
 - 新增 `src/utils/validators.js` 統一路由輸入驗證；Shipping 模組改以規則表描述，單元測試改為 table-driven
 - `postman_collection.json` 不進版控（列入 `.gitignore`），需要時以 `npm run postman` 產生；路由變更後只需以 `npm run openapi` 同步 `openapi.json`。`docs/TESTING.md` 補上產生與匯入步驟
